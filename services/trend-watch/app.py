@@ -1,4 +1,5 @@
 import hmac
+import base64
 import json
 import math
 import os
@@ -14,7 +15,7 @@ from typing import Optional
 
 import httpx
 import psycopg
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from psycopg.rows import dict_row
 from pydantic import BaseModel
@@ -22,6 +23,7 @@ from pydantic import BaseModel
 from analyzer import ANALYSES_DIR, safe_workspace, analyze as analyze_video, transcribe_local
 from script_rewriter import rewrite_voiceover
 from link_transcription import validate_social_url, transcribe_public_video
+from upload_transcription import MAX_UPLOAD_BYTES, decode_mcp_media, validate_filename, transcribe_uploaded_media
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 INTERNAL_TOKEN = os.environ.get("TRENDWATCH_INTERNAL_TOKEN", "")
@@ -187,6 +189,11 @@ class SavedIn(BaseModel):
 
 class LinkTranscriptionIn(BaseModel):
     url: str
+
+
+class InlineMediaTranscriptionIn(BaseModel):
+    filename: str
+    data_base64: str
 
 
 class ScriptRewriteIn(BaseModel):
@@ -1401,6 +1408,103 @@ def create_link_transcription(
     )
     background.add_task(run_link_transcription, workspace_id, task_id, source_url)
     return {"id": task_id, "status": "queued", "platform": platform}
+
+
+def _check_transcription_limits(workspace_id: str):
+    recent = query_one(
+        """SELECT COUNT(*) AS count FROM tw_link_transcriptions
+           WHERE workspace_id=%s AND created_at > NOW() - INTERVAL '1 hour'""",
+        (workspace_id,),
+    )
+    if int((recent or {}).get("count") or 0) >= 20:
+        raise HTTPException(429, "Hourly transcription limit reached (20 videos).")
+    active = query_one(
+        """SELECT COUNT(*) AS count FROM tw_link_transcriptions
+           WHERE workspace_id=%s AND status IN ('queued', 'running')
+           AND created_at > NOW() - INTERVAL '15 minutes'""",
+        (workspace_id,),
+    )
+    if int((active or {}).get("count") or 0) >= 2:
+        raise HTTPException(429, "Two transcriptions are already processing.")
+
+
+def _enqueue_uploaded_media(
+    filename: str, content: bytes, background: BackgroundTasks, workspace_id: str
+):
+    try:
+        validate_filename(filename)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if not content or len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "File must be between 1 byte and 50 MiB")
+    _check_transcription_limits(workspace_id)
+    task_id = str(uuid4())
+    source = "upload://" + filename
+    execute(
+        """INSERT INTO tw_link_transcriptions
+           (id, workspace_id, platform, source_url, status, step)
+           VALUES (%s, %s, 'upload', %s, 'queued', 'Queued')""",
+        (task_id, workspace_id, source),
+    )
+    background.add_task(run_uploaded_transcription, workspace_id, task_id, filename, content)
+    return {"id": task_id, "status": "queued", "platform": "upload"}
+
+
+def run_uploaded_transcription(workspace_id: str, task_id: str, filename: str, content: bytes):
+    try:
+        execute(
+            """UPDATE tw_link_transcriptions
+               SET status='running', step='Transcribing uploaded media', updated_at=NOW()
+               WHERE workspace_id=%s AND id=%s""",
+            (workspace_id, task_id),
+        )
+        result = transcribe_uploaded_media(filename, content)
+        execute(
+            """UPDATE tw_link_transcriptions
+               SET status='done', step='Ready', data=%s::jsonb,
+                   error=NULL, updated_at=NOW()
+               WHERE workspace_id=%s AND id=%s""",
+            (json.dumps(result, ensure_ascii=False), workspace_id, task_id),
+        )
+        print("UPLOADED_TRANSCRIPTION_DONE workspace_job=" + task_id, flush=True)
+    except Exception as error:
+        msg = str(error) if isinstance(error, (RuntimeError, ValueError)) else "Could not transcribe uploaded media"
+        execute(
+            """UPDATE tw_link_transcriptions
+               SET status='error', step='Failed', error=%s, updated_at=NOW()
+               WHERE workspace_id=%s AND id=%s""",
+            (msg[:300], workspace_id, task_id),
+        )
+        print("UPLOADED_TRANSCRIPTION_FAILED type=" + type(error).__name__, flush=True)
+
+
+@app.post("/v1/transcriptions/upload")
+async def upload_transcription(
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+    workspace_id: str = Depends(require_workspace),
+):
+    filename = file.filename or ""
+    try:
+        validate_filename(filename)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    # Keep only a capped amount of media in memory while this job is scheduled.
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    return _enqueue_uploaded_media(filename, content, background, workspace_id)
+
+
+@app.post("/v1/transcriptions/inline")
+def upload_inline_transcription(
+    body: InlineMediaTranscriptionIn,
+    background: BackgroundTasks,
+    workspace_id: str = Depends(require_workspace),
+):
+    try:
+        content = decode_mcp_media(body.filename, body.data_base64)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return _enqueue_uploaded_media(body.filename, content, background, workspace_id)
 
 
 @app.get("/v1/transcriptions/{task_id}")
