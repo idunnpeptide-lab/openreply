@@ -132,6 +132,44 @@ export const MCP_TOOLS: ToolDefinition[] = [
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
+    name: "replyhalo_transcribe_video_url",
+    title: "Transcribe public Instagram Reel or TikTok video",
+    description: "Start a new Whisper transcription of a public Instagram Reel or TikTok video URL, including any public video selected from ReplyHalo Trend Watch search, saved ideas, outliers, or competitor Reels. Returns a transcription task ID and queued status, NOT an immediate transcript. Call replyhalo_get_transcription with the task_id to retrieve the finished text, language, timestamps and segments. Only public HTTPS video links on supported domains; private/blocked videos may fail. Workspace rate limits apply. Use the actual video URL, not a local file path.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        url: {
+          type: "string",
+          minLength: 25,
+          maxLength: 2048,
+          description: "Public Instagram https://www.instagram.com/reel/CODE/ or public TikTok https://www.tiktok.com/@account/video/ID or https://vm.tiktok.com/CODE/ URL",
+        },
+      },
+      required: ["url"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "replyhalo_get_transcription",
+    title: "Get full transcript and timestamps of video",
+    description: "Retrieve status and full text/timecoded segments for a previously queued Instagram/TikTok public video transcription. Use task_id from replyhalo_transcribe_video_url. The completed data is persisted per authorized Trend Watch workspace. If queued/running, check again later; if error, report the reason. The result can be used to create user-requested tables and summaries.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task_id: {
+          type: "string",
+          minLength: 36,
+          maxLength: 36,
+          description: "UUID returned by replyhalo_transcribe_video_url",
+        },
+      },
+      required: ["task_id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
     name: "replyhalo_analyze_video",
     title: "Analyze and transcribe a Reel",
     description: "Start a background Trend Watch analysis of a Reel already collected in the authorized workspace, including Whisper transcription. Returns queued/running status; use replyhalo_get_video_analysis to check completion. The 'code' must identify a workspace Reel, not an arbitrary URL.",
@@ -300,6 +338,8 @@ const TOOL_SCOPES: Record<string, McpScope> = {
   replyhalo_get_saved_ideas: "mcp:trendwatch:read",
   replyhalo_get_video_analysis: "mcp:trendwatch:read",
   replyhalo_analyze_video: "mcp:trendwatch:write",
+  replyhalo_transcribe_video_url: "mcp:trendwatch:write",
+  replyhalo_get_transcription: "mcp:trendwatch:read",
   replyhalo_rewrite_script: "mcp:trendwatch:write",
   replyhalo_sync_competitor: "mcp:trendwatch:write",
   replyhalo_get_top_reels: "mcp:trendwatch:read",
@@ -577,6 +617,73 @@ export async function callMcpTool(
       const code = str(args.code).trim();
       if (!code) throw new Error("Reel code is required");
       result = await trend(claims.workspaceId, "/v1/analysis/" + encodeURIComponent(code));
+    } else if (name === "replyhalo_transcribe_video_url") {
+      const url = str(args.url).trim();
+      // Verify the exact supported public video link format before forwarding.
+      // No arbitrary URL fetch and no credentials/cookies from the MCP client.
+      if (url.length > 2048 || url.length < 25) throw new Error("Provide a public Instagram or TikTok video URL");
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new Error("Provide a valid HTTPS Instagram or TikTok video URL");
+      }
+      const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+      const isInstagram = ["instagram.com", "www.instagram.com"].includes(host) &&
+        /^\/(reel|reels|p|tv)\/[A-Za-z0-9_-]{5,40}(?:\/|$)/.test(parsed.pathname);
+      const isTikTok = ["tiktok.com", "www.tiktok.com", "m.tiktok.com"].includes(host) &&
+        /\/video\/[0-9]{8,25}(?:\/|$)/.test(parsed.pathname);
+      const isShortTikTok = ["vm.tiktok.com", "vt.tiktok.com"].includes(host) &&
+        /^\/[A-Za-z0-9]+\/?$/.test(parsed.pathname);
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password ||
+          (parsed.port && parsed.port !== "443") || !(isInstagram || isTikTok || isShortTikTok)) {
+        throw new Error("Only direct public HTTPS Instagram Reel or TikTok video URLs are supported");
+      }
+      const response = await trendWatchRequest<{ id: string; status: string; platform: string }>(
+        claims.workspaceId,
+        "/v1/transcriptions",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        }
+      );
+      result = {
+        task_id: response.id,
+        status: response.status,
+        platform: response.platform,
+        source_url: url,
+        next_tool: "replyhalo_get_transcription",
+        guidance: "This job runs asynchronously. Read the transcript by task_id after it finishes.",
+      };
+    } else if (name === "replyhalo_get_transcription") {
+      const taskId = str(args.task_id).trim();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(taskId)) {
+        throw new Error("A valid transcription task UUID is required");
+      }
+      const response = await trend<{ item?: {
+        id: string; status: string; platform: string; source_url: string;
+        step?: string; error?: string | null;
+        data?: { transcript?: { text?: string; language?: string; provider?: string; segments?: unknown[] }; duration_seconds?: number };
+        created_at?: string; updated_at?: string;
+      } }>(claims.workspaceId, "/v1/transcriptions/" + encodeURIComponent(taskId));
+      const item = response.item;
+      if (!item) throw new Error("Transcription task not found in your workspace");
+      result = {
+        task_id: item.id,
+        status: item.status,
+        platform: item.platform,
+        source_url: item.source_url,
+        step: item.step,
+        error: item.error,
+        created_at: item.created_at,
+        updated_at: item.updated_at,
+        duration_seconds: item.data?.duration_seconds,
+        transcript: item.data?.transcript || null,
+        next_action: item.status === "done"
+          ? "Transcript ready to extract, summarize, or add to the user's report"
+          : item.status === "error" ? "Report the error" : "Check this task again later",
+      };
     } else if (name === "replyhalo_analyze_video") {
       const code = reelCode(args.code);
       // Starting analysis only queues a job; poll the read tool for transcript.
