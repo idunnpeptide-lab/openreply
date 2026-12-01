@@ -998,9 +998,11 @@ def health():
         database_ok = bool(query_one("SELECT 1 AS ok"))
     except Exception:
         pass
+    # Health probes must never block on a downstream scraper. The shared
+    # scraper client can wait up to 90s, longer than Railway healthcheck.
     try:
-        scraper_get("/health")
-        scraper_ok = True
+        response = httpx.get(SCRAPER_URL + "/health", timeout=2.0)
+        scraper_ok = response.status_code < 500
     except Exception:
         pass
     return {
