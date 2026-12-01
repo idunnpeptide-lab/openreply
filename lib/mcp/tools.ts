@@ -132,6 +132,28 @@ export const MCP_TOOLS: ToolDefinition[] = [
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
+    name: "replyhalo_transcribe_video_file",
+    title: "Transcribe an uploaded video or audio file",
+    description: "Start a Whisper transcription from inline base64 bytes of an owned media file, provided by the AI client (MP4, MOV, WEBM, MKV, MP3, M4A, WAV, AAC). This MCP method is limited to 8 MiB of decoded data. ChatGPT/Claude must have read access to the actual file bytes and encode them as base64; an attachment from another chat is NOT automatically accessible. For larger files (up to 50 MiB), upload in ReplyHalo Trend Watch > Transcription, then use replyhalo_get_transcription with the returned task ID. This is asynchronous and returns a task ID.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filename: {
+          type: "string", minLength: 5, maxLength: 120,
+          description: "ASCII media filename, e.g. clip.mp4 (no spaces or path separators)",
+        },
+        data_base64: {
+          type: "string",
+          minLength: 4,
+          description: "Base64-encoded audio/video file bytes, maximum decoded size 8 MiB. Never send a password, token, or cloud account credentials.",
+        },
+      },
+      required: ["filename", "data_base64"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
     name: "replyhalo_transcribe_selected_reel",
     title: "Transcribe a Reel selected in Trend Watch",
     description: "Start Whisper analysis and transcription for an Instagram Reel already in the authorized Trend Watch workspace (e.g., one chosen from outliers, saved ideas, or competitor Reel lists). Input its shortcode, not its URL. The result is asynchronous; use replyhalo_get_video_analysis to retrieve the finished transcript. For an Instagram URL or TikTok URL not yet collected, use replyhalo_transcribe_video_url instead.",
@@ -354,6 +376,7 @@ const TOOL_SCOPES: Record<string, McpScope> = {
   replyhalo_analyze_video: "mcp:trendwatch:write",
   replyhalo_transcribe_video_url: "mcp:trendwatch:write",
   replyhalo_transcribe_selected_reel: "mcp:trendwatch:write",
+  replyhalo_transcribe_video_file: "mcp:trendwatch:write",
   replyhalo_get_transcription: "mcp:trendwatch:read",
   replyhalo_rewrite_script: "mcp:trendwatch:write",
   replyhalo_sync_competitor: "mcp:trendwatch:write",
@@ -632,6 +655,34 @@ export async function callMcpTool(
       const code = str(args.code).trim();
       if (!code) throw new Error("Reel code is required");
       result = await trend(claims.workspaceId, "/v1/analysis/" + encodeURIComponent(code));
+    } else if (name === "replyhalo_transcribe_video_file") {
+      const filename = str(args.filename);
+      const dataBase64 = str(args.data_base64);
+      if (!/^[A-Za-z0-9._-]{1,120}\.(mp4|mov|m4v|webm|mkv|mp3|m4a|wav|aac)$/i.test(filename)) {
+        throw new Error("Provide an MP4, MOV, WEBM, MKV or supported audio filename without paths or spaces");
+      }
+      if (!dataBase64 || dataBase64.length > 12 * 1024 * 1024 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(dataBase64)) {
+        throw new Error("Invalid base64 media. Maximum 8 MiB decoded. Use web upload for larger files.");
+      }
+      const response = await trendWatchRequest<{ id: string; status: string; platform: string }>(
+        claims.workspaceId,
+        "/v1/transcriptions/inline",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filename, data_base64: dataBase64 }),
+          signal: AbortSignal.timeout(240000),
+        }
+      );
+      result = {
+        task_id: response.id,
+        status: response.status,
+        platform: "upload",
+        filename,
+        next_tool: "replyhalo_get_transcription",
+        guidance: "File received. Read the transcript by task_id after it finishes.",
+      };
     } else if (name === "replyhalo_transcribe_selected_reel") {
       const code = reelCode(args.code);
       const response = await trendWatchRequest<{ status: string }>(
