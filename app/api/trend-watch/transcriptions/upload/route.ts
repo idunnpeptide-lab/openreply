@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const LIMIT = 50 * 1024 * 1024;
-const NAME = /^[A-Za-z0-9._-]{1,120}\.(mp4|mov|m4v|webm|mkv|mp3|m4a|wav|aac)$/i;
+const EXTENSION = /\.(mp4|mov|m4v|webm|mkv|mp3|m4a|wav|aac)$/i;
 
 export async function POST(request: NextRequest) {
   const workspace = await getCurrentWorkspaceContext();
@@ -22,14 +22,17 @@ export async function POST(request: NextRequest) {
   try {
     const form = await request.formData();
     const file = form.get("file");
-    if (!(file instanceof File) || file.size < 1 || file.size > LIMIT || !NAME.test(file.name)) {
+    if (!(file instanceof File) || file.size < 1 || file.size > LIMIT || !EXTENSION.test(file.name)) {
       return NextResponse.json({
         success: false,
-        error: "Choose an MP4, MOV, WEBM, MKV or supported audio file under 50 MiB; use an ASCII filename.",
+        error: "Choose an MP4, MOV, WEBM, MKV or supported audio file under 50 MiB; try a shorter or supported file.",
       }, { status: 422 });
     }
     const safeForm = new FormData();
-    safeForm.append("file", file, file.name);
+    // Do not leak original filenames or reject Ukrainian/other Unicode filenames.
+    const extension = file.name.match(EXTENSION)?.[1]?.toLowerCase();
+    const safeFilename = "upload_" + crypto.randomUUID().replace(/-/g, "") + "." + extension;
+    safeForm.append("file", file, safeFilename);
     const data = await trendWatchRequest<unknown>(
       workspace.workspaceId,
       "/v1/transcriptions/upload",
