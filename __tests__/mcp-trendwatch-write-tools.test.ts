@@ -35,6 +35,8 @@ describe("MCP Trend Watch write tools", () => {
     const result = definitions.get("replyhalo_get_transcription");
     const selected = definitions.get("replyhalo_transcribe_selected_reel");
     expect(byUrl?.inputSchema.required).toEqual(["url"]);
+    expect(byUrl?.description).toContain("YouTube");
+    expect(byUrl?.inputSchema.properties).toBeDefined();
     expect(result?.inputSchema.required).toEqual(["task_id"]);
     expect(selected?.inputSchema.required).toEqual(["code"]);
     expect(definitions.get("replyhalo_transcribe_video_file")?.inputSchema.required).toEqual(["filename", "data_base64"]);
