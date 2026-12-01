@@ -132,6 +132,20 @@ export const MCP_TOOLS: ToolDefinition[] = [
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
+    name: "replyhalo_transcribe_selected_reel",
+    title: "Transcribe a Reel selected in Trend Watch",
+    description: "Start Whisper analysis and transcription for an Instagram Reel already in the authorized Trend Watch workspace (e.g., one chosen from outliers, saved ideas, or competitor Reel lists). Input its shortcode, not its URL. The result is asynchronous; use replyhalo_get_video_analysis to retrieve the finished transcript. For an Instagram URL or TikTok URL not yet collected, use replyhalo_transcribe_video_url instead.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        code: { type: "string", minLength: 6, maxLength: 30, description: "Instagram Reel shortcode previously collected in this workspace" },
+      },
+      required: ["code"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
     name: "replyhalo_transcribe_video_url",
     title: "Transcribe public Instagram Reel or TikTok video",
     description: "Start a new Whisper transcription of a public Instagram Reel or TikTok video URL, including any public video selected from ReplyHalo Trend Watch search, saved ideas, outliers, or competitor Reels. Returns a transcription task ID and queued status, NOT an immediate transcript. Call replyhalo_get_transcription with the task_id to retrieve the finished text, language, timestamps and segments. Only public HTTPS video links on supported domains; private/blocked videos may fail. Workspace rate limits apply. Use the actual video URL, not a local file path.",
@@ -339,6 +353,7 @@ const TOOL_SCOPES: Record<string, McpScope> = {
   replyhalo_get_video_analysis: "mcp:trendwatch:read",
   replyhalo_analyze_video: "mcp:trendwatch:write",
   replyhalo_transcribe_video_url: "mcp:trendwatch:write",
+  replyhalo_transcribe_selected_reel: "mcp:trendwatch:write",
   replyhalo_get_transcription: "mcp:trendwatch:read",
   replyhalo_rewrite_script: "mcp:trendwatch:write",
   replyhalo_sync_competitor: "mcp:trendwatch:write",
@@ -617,6 +632,18 @@ export async function callMcpTool(
       const code = str(args.code).trim();
       if (!code) throw new Error("Reel code is required");
       result = await trend(claims.workspaceId, "/v1/analysis/" + encodeURIComponent(code));
+    } else if (name === "replyhalo_transcribe_selected_reel") {
+      const code = reelCode(args.code);
+      const response = await trendWatchRequest<{ status: string }>(
+        claims.workspaceId,
+        "/v1/analysis/" + encodeURIComponent(code),
+        { method: "POST" }
+      );
+      result = {
+        code, status: response.status, platform: "instagram",
+        next_tool: "replyhalo_get_video_analysis",
+        guidance: "This tracked Reel analysis is asynchronous. Call replyhalo_get_video_analysis with code to obtain the transcript.",
+      };
     } else if (name === "replyhalo_transcribe_video_url") {
       const url = str(args.url).trim();
       // Verify the exact supported public video link format before forwarding.
