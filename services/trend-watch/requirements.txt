@@ -9,3 +9,4 @@ faster-whisper==1.2.1
 av==17.1.0
 # Download public TikTok/Instagram videos by URL (single video only)
 yt-dlp>=2025.10.22,<2027
+python-multipart==0.0.20
