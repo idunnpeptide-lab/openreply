@@ -37,6 +37,7 @@ describe("MCP Trend Watch write tools", () => {
     expect(byUrl?.inputSchema.required).toEqual(["url"]);
     expect(result?.inputSchema.required).toEqual(["task_id"]);
     expect(selected?.inputSchema.required).toEqual(["code"]);
+    expect(definitions.get("replyhalo_transcribe_video_file")?.inputSchema.required).toEqual(["filename", "data_base64"]);
     expect(byUrl?.annotations.readOnlyHint).toBe(false);
     expect(selected?.annotations.readOnlyHint).toBe(false);
     expect(result?.annotations.readOnlyHint).toBe(true);
@@ -45,10 +46,11 @@ describe("MCP Trend Watch write tools", () => {
   });
 
   it("keeps existing nine MCP tools available", () => {
-    expect(MCP_TOOLS).toHaveLength(24);
+    expect(MCP_TOOLS).toHaveLength(25);
     expect(definitions.has("replyhalo_transcribe_video_url")).toBe(true);
     expect(definitions.has("replyhalo_get_transcription")).toBe(true);
     expect(definitions.has("replyhalo_transcribe_selected_reel")).toBe(true);
+    expect(definitions.has("replyhalo_transcribe_video_file")).toBe(true);
     expect(definitions.has("replyhalo_mobile_list_content")).toBe(true);
     expect(definitions.has("replyhalo_mobile_run_status")).toBe(true);
     expect(definitions.has("replyhalo_mobile_ui_snapshot")).toBe(true);
