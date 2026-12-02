@@ -88,7 +88,7 @@ def extract_scene_frames(video: Path, out: Path, max_frames=40):
             "-i",
             str(video),
             "-vf",
-            "select='gt(scene,0.30)',showinfo,scale=480:-2",
+            "select='gt(scene,0.30)',showinfo,scale=480:-2,format=yuvj420p",
             "-vsync",
             "vfr",
             "-frames:v",
@@ -103,6 +103,10 @@ def extract_scene_frames(video: Path, out: Path, max_frames=40):
         timeout=300,
     )
     if proc.returncode != 0:
+        # A short/static clip may contain no scene-change frames. Let analyze()
+        # fall back to uniform sampling; retain hard failures when partial output exists.
+        if not list(out.glob("scene_*.jpg")):
+            return []
         raise RuntimeError((proc.stderr or "ffmpeg scene extraction failed")[-1200:])
 
     timestamps = [float(value) for value in PTS_RE.findall(proc.stderr or "")]
@@ -128,7 +132,7 @@ def extract_uniform_frames(video: Path, out: Path, fps=1.0, max_frames=40):
             "-i",
             str(video),
             "-vf",
-            "fps=" + str(fps) + ",scale=480:-2",
+            "fps=" + str(fps) + ",scale=480:-2,format=yuvj420p",
             "-frames:v",
             str(max_frames),
             "-q:v",
@@ -162,7 +166,7 @@ def extract_hook_frames(video: Path, out: Path):
             "-i",
             str(video),
             "-vf",
-            "fps=2,scale=480:-2",
+            "fps=2,scale=480:-2,format=yuvj420p",
             "-frames:v",
             "20",
             "-q:v",
