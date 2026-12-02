@@ -1,4 +1,4 @@
-"""Public Instagram/TikTok URL -> locally transcribed speech.
+"""Public Instagram/TikTok/YouTube URL -> locally transcribed speech.
 
 Only explicit social-video hostnames are accepted. Use yt-dlp extractors rather
 than arbitrary HTTP downloads. Never accept credentials, private URLs or
@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from analyzer import DATA_DIR, extract_audio, metadata, transcribe_local, transcribe
 
@@ -18,18 +18,19 @@ MAX_DURATION_SECONDS = 600
 
 INSTAGRAM_HOSTS = {"instagram.com", "www.instagram.com"}
 TIKTOK_HOSTS = {"tiktok.com", "www.tiktok.com", "m.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"}
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
 
 
 def validate_social_url(value: str) -> tuple[str, str]:
     if not isinstance(value, str) or len(value) > 2048:
-        raise ValueError("Paste a valid public Instagram or TikTok video link")
+        raise ValueError("Paste a valid public Instagram, TikTok or YouTube video link")
     try:
         u = urlsplit(value.strip())
         host = (u.hostname or "").lower().rstrip(".")
         if u.scheme != "https" or u.username or u.password or u.port not in (None, 443):
-            raise ValueError("Only public HTTPS Instagram and TikTok links are allowed")
+            raise ValueError("Only public HTTPS Instagram, TikTok and YouTube links are allowed")
     except ValueError as error:
-        raise ValueError("Only public HTTPS Instagram and TikTok links are allowed") from error
+        raise ValueError("Only public HTTPS Instagram, TikTok and YouTube links are allowed") from error
     if host in INSTAGRAM_HOSTS:
         if not re.match(r"^/(reel|reels|p|tv)/[A-Za-z0-9_-]{5,40}(?:/|$)", u.path):
             raise ValueError("Please provide a direct Instagram Reel or post URL")
@@ -41,7 +42,23 @@ def validate_social_url(value: str) -> tuple[str, str]:
         ):
             raise ValueError("Please provide a direct TikTok video URL")
         return "tiktok", value.strip()
-    raise ValueError("Only public Instagram and TikTok video links are supported")
+    if host in YOUTUBE_HOSTS:
+        video_id = ""
+        if host == "youtu.be":
+            match = re.fullmatch(r"/([A-Za-z0-9_-]{11})/?", u.path)
+            video_id = match.group(1) if match else ""
+        elif u.path == "/watch":
+            values = parse_qs(u.query).get("v", [])
+            video_id = values[0] if len(values) == 1 else ""
+            if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+                video_id = ""
+        else:
+            match = re.fullmatch(r"/(shorts|live|embed)/([A-Za-z0-9_-]{11})/?", u.path)
+            video_id = match.group(2) if match else ""
+        if not video_id:
+            raise ValueError("Please provide a direct YouTube video, Shorts or live URL")
+        return "youtube", value.strip()
+    raise ValueError("Only public Instagram, TikTok and YouTube video links are supported")
 
 
 def transcribe_public_video(source_url: str) -> dict:
