@@ -72,5 +72,17 @@ class TranscriptionFallbackTests(unittest.TestCase):
             ])
 
 
+    def test_scene_extraction_returns_empty_when_ffmpeg_finds_no_frames(self):
+        """A static clip with no scene-change frames should use uniform fallback."""
+        with tempfile.TemporaryDirectory() as temp:
+            video = Path(temp) / "static.mp4"
+            output = Path(temp) / "frames"
+            video.write_bytes(b"video placeholder")
+            failed = types.SimpleNamespace(returncode=1, stderr="No filtered frames for output stream")
+            with patch.object(analyzer.subprocess, "run", return_value=failed):
+                frames = analyzer.extract_scene_frames(video, output)
+            self.assertEqual(frames, [])
+
+
 if __name__ == "__main__":
     unittest.main()
