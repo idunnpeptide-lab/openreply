@@ -76,5 +76,42 @@ class LinkTranscriptionTests(unittest.TestCase):
         self.assertEqual(youtube_result["transcript"]["text"], "YouTube transcript")
 
 
+    def test_selected_reel_ignores_expired_cdn_and_keeps_analysis_shape(self):
+        import tempfile
+        from analyzer import analyze
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            def download(link, directory):
+                self.assertEqual(link, "https://www.instagram.com/reel/DgIGezYxhJ2/")
+                file = directory / "source.mp4"
+                file.write_bytes(b"fresh video")
+                return "instagram", link, file, 6.0
+            transcript = {"text": "Test speech", "language": "en", "segments": [{"start": 0, "end": 1, "text": "Test speech"}]}
+            frames = [{"source": "scene-change"}] * 3
+            with (
+                patch("analyzer.workdir", return_value=out),
+                patch("link_transcription.download_public_video", side_effect=download) as resolver,
+                patch("analyzer.download_video") as cdn,
+                patch("analyzer.metadata", return_value={"duration_seconds": 6}),
+                patch("analyzer.extract_scene_frames", return_value=frames),
+                patch("analyzer.extract_hook_frames", return_value=[]),
+                patch("analyzer.transcribe", return_value=transcript),
+                patch("analyzer.ai_breakdown", return_value=None),
+            ):
+                result = analyze("workspace", "DgIGezYxhJ2", {"video_url": "https://cdn.invalid/expired.mp4"}, "https://cdn.invalid/also-expired.mp4")
+            resolver.assert_called_once()
+            cdn.assert_not_called()
+            self.assertEqual(result["transcript"], transcript)
+            self.assertEqual(result["frames"], frames)
+            self.assertEqual((out / "video.mp4").read_bytes(), b"fresh video")
+
+    def test_selected_reel_rejects_invalid_shortcode(self):
+        from analyzer import analyze
+        with patch("analyzer.workdir", return_value=Path(".")), patch("link_transcription.download_public_video") as resolver:
+            with self.assertRaises(ValueError):
+                analyze("workspace", "../bad", {}, None)
+            resolver.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
