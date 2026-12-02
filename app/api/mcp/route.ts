@@ -207,7 +207,19 @@ export async function POST(request: NextRequest) {
       const message =
         error instanceof Error ? error.message : "Tool call failed";
       if (message === "INSUFFICIENT_SCOPE") {
-        return rpcError(body.id, -32001, "Insufficient OAuth scope");
+        const tool = MCP_TOOLS.find((item) => item.name === name);
+        const scope = tool?.securitySchemes?.[0]?.scopes?.[0] || "mcp:trendwatch:write";
+        const resourceMetadata =
+          getBaseUrl().replace(/\/$/, "") + "/.well-known/oauth-protected-resource/mcp";
+        return rpcResult(body.id, {
+          content: [{ type: "text", text: "Insufficient OAuth scope. Re-authorize with: " + scope }],
+          isError: true,
+          _meta: {
+            "mcp/www_authenticate":
+              'Bearer error="insufficient_scope", scope="' + scope +
+              '", resource_metadata="' + resourceMetadata + '"',
+          },
+        });
       }
       return rpcResult(body.id, {
         content: [{ type: "text", text: message }],

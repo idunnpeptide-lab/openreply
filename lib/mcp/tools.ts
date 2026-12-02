@@ -16,6 +16,7 @@ type ToolDefinition = {
     idempotentHint: boolean;
     openWorldHint: boolean;
   };
+  securitySchemes?: Array<{ type: "oauth2"; scopes: string[] }>;
 };
 
 export const MCP_TOOLS: ToolDefinition[] = [
@@ -391,6 +392,12 @@ const TOOL_SCOPES: Record<string, McpScope> = {
   replyhalo_mobile_import_content: "mcp:mobile:write",
   replyhalo_mobile_ui_action: "mcp:mobile:write",
 };
+
+// Advertise the minimum OAuth permission required by each tool to MCP clients.
+for (const tool of MCP_TOOLS) {
+  const scope = TOOL_SCOPES[tool.name];
+  if (scope) tool.securitySchemes = [{ type: "oauth2", scopes: [scope] }];
+}
 
 function num(value: unknown, fallback: number, min: number, max: number) {
   const parsed = Number(value);
