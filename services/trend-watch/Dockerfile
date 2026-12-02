@@ -18,6 +18,6 @@ COPY . .
 RUN python -c "import app; print('FASTAPI_APP_IMPORT_OK')"
 
 # Verify the no-API-key transcription fallback during each image build.
-RUN python -m unittest -q test_analyzer_transcription test_outlier_history test_script_rewriter test_link_transcription test_upload_transcription
+RUN python -m unittest -q test_analyzer_transcription test_outlier_history test_script_rewriter test_link_transcription test_upload_transcription test_transcription_limits
 
 CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-8080}"]
