@@ -477,7 +477,7 @@ function competitorUsername(value: unknown) {
   return name.toLowerCase();
 }
 
-function newCompetitorUsername(value: unknown) {
+export function newCompetitorUsername(value: unknown) {
   const raw = str(value).trim();
   let name = raw;
   if (/^https?:\/\//i.test(raw)) {
