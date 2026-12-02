@@ -85,6 +85,21 @@ export const MCP_TOOLS: ToolDefinition[] = [
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
+    name: "replyhalo_add_competitor",
+    title: "Add an Instagram competitor to Trend Watch",
+    description: "Add a public Instagram competitor account to the authenticated workspace's Trend Watch tracking list. Accepts an Instagram username, @username, or public Instagram profile URL. Starts the initial Reel collection automatically. If the account is already tracked, it refreshes it rather than creating a duplicate. Optionally assign an existing Trend Watch niche ID.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        username: { type: "string", minLength: 1, maxLength: 2048, description: "Instagram username, @username, or https://www.instagram.com/username/ profile URL" },
+        niche_id: { type: "integer", minimum: 1, description: "Optional existing Trend Watch niche ID" },
+      },
+      required: ["username"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  {
     name: "replyhalo_get_instagram_trends",
     title: "Get Instagram trends",
     description: "Return the current Instagram trend cards collected by Trend Watch for this workspace.",
@@ -371,6 +386,7 @@ const TOOL_SCOPES: Record<string, McpScope> = {
   replyhalo_get_outliers: "mcp:trendwatch:read",
   replyhalo_search_reels: "mcp:trendwatch:read",
   replyhalo_get_similar_accounts: "mcp:trendwatch:read",
+  replyhalo_add_competitor: "mcp:trendwatch:write",
   replyhalo_get_instagram_trends: "mcp:trendwatch:read",
   replyhalo_get_saved_ideas: "mcp:trendwatch:read",
   replyhalo_get_video_analysis: "mcp:trendwatch:read",
@@ -457,6 +473,28 @@ function competitorUsername(value: unknown) {
   const name = str(value).trim().replace(/^@/, "");
   if (!/^[A-Za-z0-9._]{1,30}$/.test(name)) {
     throw new Error("A valid tracked Instagram competitor username is required");
+  }
+  return name.toLowerCase();
+}
+
+export function newCompetitorUsername(value: unknown) {
+  const raw = str(value).trim();
+  let name = raw;
+  if (/^https?:\/\//i.test(raw)) {
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      throw new Error("Provide a valid Instagram username or profile URL");
+    }
+    if (!["instagram.com", "www.instagram.com"].includes(url.hostname.toLowerCase())) {
+      throw new Error("Only public Instagram profile URLs are supported");
+    }
+    name = url.pathname.split("/").filter(Boolean)[0] || "";
+  }
+  name = name.replace(/^@/, "");
+  if (!/^[A-Za-z0-9._]{1,30}$/.test(name) || ["p", "reel", "reels", "stories", "explore", "accounts"].includes(name.toLowerCase())) {
+    throw new Error("Provide a valid Instagram username, @username, or public profile URL");
   }
   return name.toLowerCase();
 }
@@ -807,6 +845,34 @@ export async function callMcpTool(
         }
       );
       result = { code, ...response };
+    } else if (name === "replyhalo_add_competitor") {
+      const username = newCompetitorUsername(args.username);
+      const nicheId = args.niche_id === undefined ? undefined : num(args.niche_id, 0, 1, 2147483647);
+      const existing = await trend<{ items?: Array<{ username: string }> }>(
+        claims.workspaceId, "/v1/accounts"
+      );
+      const alreadyTracked = (existing.items || []).some(
+        (account) => account.username.toLowerCase() === username
+      );
+      const response = await trendWatchRequest<{ added: string[]; sync_started: boolean }>(
+        claims.workspaceId,
+        "/v1/accounts",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            usernames: [username],
+            ...(nicheId ? { niche_id: nicheId } : {}),
+          }),
+        }
+      );
+      result = {
+        username,
+        added: (response.added || []).includes(username),
+        already_tracked: alreadyTracked,
+        sync_started: Boolean(response.sync_started),
+        next_tool: "replyhalo_get_top_reels",
+      };
     } else if (name === "replyhalo_sync_competitor") {
       const username = competitorUsername(args.username);
       // Do not start a broad workspace sync through MCP: restrict the action
