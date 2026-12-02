@@ -905,3 +905,53 @@ export async function callMcpTool(
     } else if (name === "replyhalo_get_inbox_summary") {
       const account = await getWorkspaceInstagramAccount(
         claims.workspaceId,
+        str(args.instagram_account_id) || null
+      );
+      if (!account) throw new Error("Instagram account is not connected");
+      const limit = num(args.limit, 20, 1, 50);
+      const accessToken = decryptToken(account.accessToken);
+      const conversations = await getConversations(accessToken, account.instagramId);
+      result = {
+        account: {
+          id: account.id,
+          username: account.username,
+          instagramId: account.instagramId,
+        },
+        conversations: conversations.slice(0, limit).map((conversation) => {
+          const participants = conversation.participants?.data || [];
+          const contact =
+            participants.find((participant) => participant.id !== account.instagramId) ||
+            participants[0] ||
+            null;
+          const last = conversation.messages?.data?.[0] || null;
+          return {
+            id: conversation.id,
+            contact: { id: contact?.id || "", username: contact?.username || null },
+            updatedTime: conversation.updated_time || null,
+            lastMessage: last
+              ? {
+                  text: last.message || "",
+                  fromMe: last.from?.id === account.instagramId,
+                  createdTime: last.created_time || null,
+                }
+              : null,
+          };
+        }),
+      };
+    } else {
+      throw new Error("Unknown MCP tool");
+    }
+
+    await audit(claims, name, true);
+    return result;
+  } catch (error) {
+    const message =
+      error instanceof MetaApiError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : "Unknown MCP tool error";
+    await audit(claims, name, false, { reason: message });
+    throw new Error(message);
+  }
+}
