@@ -724,15 +724,6 @@ def run_analysis_job(workspace_id: str, code: str):
         if not reel:
             raise RuntimeError("Reel is not available in this workspace")
 
-        fresh_video_url = None
-        try:
-            details = scraper_get("/posts/details", post=code)
-            video = details.get("video") or {}
-            if isinstance(video, dict):
-                fresh_video_url = video.get("link")
-        except Exception:
-            pass
-
         execute(
             """
             UPDATE tw_analyses
@@ -742,7 +733,7 @@ def run_analysis_job(workspace_id: str, code: str):
             (workspace_id, code),
         )
 
-        result = analyze_video(workspace_id, code, reel, fresh_video_url)
+        result = analyze_video(workspace_id, code, reel, None)
         execute(
             """
             UPDATE tw_analyses
