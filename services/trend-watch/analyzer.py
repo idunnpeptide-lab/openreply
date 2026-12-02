@@ -428,12 +428,17 @@ def analyze(workspace_id: str, code: str, reel: dict, fresh_video_url: str | Non
     out = workdir(workspace_id, code)
     video = out / "video.mp4"
 
-    if fresh_video_url:
-        download_video(fresh_video_url, video)
-    elif reel.get("video_url"):
-        download_video(reel["video_url"], video)
-    else:
-        raise RuntimeError("No downloadable video URL is available for this Reel")
+    # Resolve a public permalink on every analysis; stored signed CDN URLs
+    # expire. Import lazily because link_transcription uses analyzer helpers.
+    from link_transcription import download_public_video
+    import tempfile
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]{6,30}", code):
+        raise ValueError("Invalid Instagram Reel shortcode")
+    permalink = "https://www.instagram.com/reel/" + code + "/"
+    with tempfile.TemporaryDirectory(prefix="tw-reel-", dir=str(out)) as temp:
+        _, _, downloaded, _ = download_public_video(permalink, Path(temp))
+        downloaded.replace(video)
 
     meta = metadata(video)
     frames_dir = out / "frames"
