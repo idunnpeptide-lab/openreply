@@ -34,6 +34,9 @@ REFRESH_HOURS = float(os.environ.get("TW_REFRESH_HOURS", "6"))
 REEL_PAGES = max(1, min(100, int(os.environ.get("TW_REEL_PAGES", "50"))))
 REQUEST_DELAY = float(os.environ.get("TW_REQUEST_DELAY", "1.5"))
 SMOKE_USERNAME = os.environ.get("TW_SMOKE_USERNAME", "").strip()
+TRANSCRIPTION_HOURLY_LIMIT = max(1, int(os.environ.get("TW_TRANSCRIPTION_HOURLY_LIMIT", "60")))
+TRANSCRIPTION_CONCURRENCY_LIMIT = max(1, int(os.environ.get("TW_TRANSCRIPTION_CONCURRENCY_LIMIT", "5")))
+TRANSCRIPTION_STALE_MINUTES = max(5, int(os.environ.get("TW_TRANSCRIPTION_STALE_MINUTES", "30")))
 
 app = FastAPI(title="ReplyHalo Trend Watch", version="0.1.0")
 
@@ -1375,22 +1378,7 @@ def create_link_transcription(
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 
-    recent = query_one(
-        """SELECT COUNT(*) AS count FROM tw_link_transcriptions
-           WHERE workspace_id=%s
-             AND created_at > NOW() - INTERVAL '1 hour'""",
-        (workspace_id,),
-    )
-    if int((recent or {}).get("count") or 0) >= 20:
-        raise HTTPException(429, "Hourly transcription limit reached (20 videos).")
-    active = query_one(
-        """SELECT COUNT(*) AS count FROM tw_link_transcriptions
-           WHERE workspace_id=%s AND status IN ('queued', 'running')
-             AND created_at > NOW() - INTERVAL '15 minutes'""",
-        (workspace_id,),
-    )
-    if int((active or {}).get("count") or 0) >= 2:
-        raise HTTPException(429, "Two transcriptions are already processing. Try again after they finish.")
+    _check_transcription_limits(workspace_id)
 
     task_id = str(uuid4())
     execute(
@@ -1404,22 +1392,31 @@ def create_link_transcription(
 
 
 def _check_transcription_limits(workspace_id: str):
+    # Recover abandoned jobs first so a crashed worker cannot occupy a slot forever.
+    execute(
+        """UPDATE tw_link_transcriptions
+           SET status='error', step='Timed out',
+               error='Transcription expired without progress', updated_at=NOW()
+           WHERE workspace_id=%s AND status IN ('queued', 'running')
+             AND updated_at < NOW() - (%s * INTERVAL '1 minute')""",
+        (workspace_id, TRANSCRIPTION_STALE_MINUTES),
+    )
     recent = query_one(
         """SELECT COUNT(*) AS count FROM tw_link_transcriptions
            WHERE workspace_id=%s AND created_at > NOW() - INTERVAL '1 hour'""",
         (workspace_id,),
     )
-    if int((recent or {}).get("count") or 0) >= 20:
-        raise HTTPException(429, "Hourly transcription limit reached (20 videos).")
+    recent_count = int((recent or {}).get('count') or 0)
+    if recent_count >= TRANSCRIPTION_HOURLY_LIMIT:
+        raise HTTPException(429, f'Hourly transcription limit reached ({TRANSCRIPTION_HOURLY_LIMIT} videos; {recent_count} used).', headers={'Retry-After': '3600'})
     active = query_one(
         """SELECT COUNT(*) AS count FROM tw_link_transcriptions
-           WHERE workspace_id=%s AND status IN ('queued', 'running')
-           AND created_at > NOW() - INTERVAL '15 minutes'""",
+           WHERE workspace_id=%s AND status IN ('queued', 'running')""",
         (workspace_id,),
     )
-    if int((active or {}).get("count") or 0) >= 2:
-        raise HTTPException(429, "Two transcriptions are already processing.")
-
+    active_count = int((active or {}).get('count') or 0)
+    if active_count >= TRANSCRIPTION_CONCURRENCY_LIMIT:
+        raise HTTPException(429, f'Transcription capacity reached ({active_count}/{TRANSCRIPTION_CONCURRENCY_LIMIT} active jobs). Retry when a job completes.', headers={'Retry-After': '60'})
 
 def _enqueue_uploaded_media(
     filename: str, content: bytes, background: BackgroundTasks, workspace_id: str
