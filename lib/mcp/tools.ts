@@ -169,8 +169,8 @@ export const MCP_TOOLS: ToolDefinition[] = [
   },
   {
     name: "replyhalo_transcribe_video_url",
-    title: "Transcribe public Instagram Reel or TikTok video",
-    description: "Start a new Whisper transcription of a public Instagram Reel or TikTok video URL, including any public video selected from ReplyHalo Trend Watch search, saved ideas, outliers, or competitor Reels. Returns a transcription task ID and queued status, NOT an immediate transcript. Call replyhalo_get_transcription with the task_id to retrieve the finished text, language, timestamps and segments. Only public HTTPS video links on supported domains; private/blocked videos may fail. Workspace rate limits apply. Use the actual video URL, not a local file path.",
+    title: "Transcribe public Instagram Reel, TikTok or YouTube video",
+    description: "Start a new Whisper transcription of a public Instagram Reel, TikTok video or YouTube video/Shorts URL, including public videos selected from ReplyHalo Trend Watch. Returns a transcription task ID and queued status, NOT an immediate transcript. Call replyhalo_get_transcription with the task_id to retrieve the finished text, language, timestamps and segments. Only public HTTPS video links on supported domains; private/blocked videos may fail. Workspace rate limits apply. Use the actual video URL, not a local file path.",
     inputSchema: {
       type: "object",
       properties: {
@@ -178,7 +178,7 @@ export const MCP_TOOLS: ToolDefinition[] = [
           type: "string",
           minLength: 25,
           maxLength: 2048,
-          description: "Public Instagram https://www.instagram.com/reel/CODE/ or public TikTok https://www.tiktok.com/@account/video/ID or https://vm.tiktok.com/CODE/ URL",
+          description: "Public Instagram Reel URL, TikTok video URL, or YouTube https://www.youtube.com/watch?v=VIDEO_ID, https://youtu.be/VIDEO_ID, or YouTube Shorts URL.",
         },
       },
       required: ["url"],
@@ -189,7 +189,7 @@ export const MCP_TOOLS: ToolDefinition[] = [
   {
     name: "replyhalo_get_transcription",
     title: "Get full transcript and timestamps of video",
-    description: "Retrieve status and full text/timecoded segments for a previously queued Instagram/TikTok public video transcription. Use task_id from replyhalo_transcribe_video_url. The completed data is persisted per authorized Trend Watch workspace. If queued/running, check again later; if error, report the reason. The result can be used to create user-requested tables and summaries.",
+    description: "Retrieve status and full text/timecoded segments for a previously queued Instagram, TikTok or YouTube public video transcription, or uploaded media file. Use task_id returned by the corresponding transcription tool. The completed data is persisted per authorized Trend Watch workspace. If queued/running, check again later; if error, report the reason. The result can be used to create user-requested tables and summaries.",
     inputSchema: {
       type: "object",
       properties: {
@@ -699,12 +699,12 @@ export async function callMcpTool(
       const url = str(args.url).trim();
       // Verify the exact supported public video link format before forwarding.
       // No arbitrary URL fetch and no credentials/cookies from the MCP client.
-      if (url.length > 2048 || url.length < 25) throw new Error("Provide a public Instagram or TikTok video URL");
+      if (url.length > 2048 || url.length < 25) throw new Error("Provide a public Instagram, TikTok or YouTube video URL");
       let parsed: URL;
       try {
         parsed = new URL(url);
       } catch {
-        throw new Error("Provide a valid HTTPS Instagram or TikTok video URL");
+        throw new Error("Provide a valid HTTPS Instagram, TikTok or YouTube video URL");
       }
       const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
       const isInstagram = ["instagram.com", "www.instagram.com"].includes(host) &&
@@ -713,9 +713,18 @@ export async function callMcpTool(
         /\/video\/[0-9]{8,25}(?:\/|$)/.test(parsed.pathname);
       const isShortTikTok = ["vm.tiktok.com", "vt.tiktok.com"].includes(host) &&
         /^\/[A-Za-z0-9]+\/?$/.test(parsed.pathname);
+      const youtubeHosts = ["youtube.com", "www.youtube.com", "m.youtube.com"];
+      const youtubeId = parsed.searchParams.get("v") || "";
+      const isYouTubeWatch = youtubeHosts.includes(host) && parsed.pathname === "/watch" &&
+        /^[A-Za-z0-9_-]{11}$/.test(youtubeId);
+      const isYouTubePath = youtubeHosts.includes(host) &&
+        /^\/(shorts|live|embed)\/[A-Za-z0-9_-]{11}\/?$/.test(parsed.pathname);
+      const isYouTubeShort = host === "youtu.be" &&
+        /^\/[A-Za-z0-9_-]{11}\/?$/.test(parsed.pathname);
+      const isYouTube = isYouTubeWatch || isYouTubePath || isYouTubeShort;
       if (parsed.protocol !== "https:" || parsed.username || parsed.password ||
-          (parsed.port && parsed.port !== "443") || !(isInstagram || isTikTok || isShortTikTok)) {
-        throw new Error("Only direct public HTTPS Instagram Reel or TikTok video URLs are supported");
+          (parsed.port && parsed.port !== "443") || !(isInstagram || isTikTok || isShortTikTok || isYouTube)) {
+        throw new Error("Only direct public HTTPS Instagram Reel, TikTok video or YouTube video URLs are supported");
       }
       const response = await trendWatchRequest<{ id: string; status: string; platform: string }>(
         claims.workspaceId,
